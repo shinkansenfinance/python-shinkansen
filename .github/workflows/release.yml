@@ -49,6 +49,11 @@ jobs:
           echo "✅ Versions match"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
+      - name: Run tests
+        run: |
+          poetry install
+          poetry run pytest
+
       - name: Configure Poetry for PyPI
         run: poetry config http-basic.pypi __token__ ${{ secrets.PYPI_TOKEN }}
 
