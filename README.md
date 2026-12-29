@@ -308,6 +308,31 @@ for transaction_response in response_message.responses:
     print(transaction_response.response_message)
 ```
 
+## Receive Notifications
+
+Shinkansen also calls your webhooks to notify events, such as a payout reversed
+by the destination bank after it was reported as `ok`. Verify the message in the
+same way as a response:
+
+```python
+from shinkansen import notifications
+
+message = notifications.NotificationMessage.from_json(json_data)
+message.verify(
+    jws_signature, shinkansen_public_certs,
+    sender=common.SHINKANSEN, receiver=expected_receiver
+)
+print(message.header.shinkansen_message_id) # Use for idempotency handling
+for notification in message.notifications:
+    if isinstance(notification, notifications.PayoutReversalNotification):
+        print(notification.referenced_transaction_id)
+        print(notification.reversal_reason)
+```
+
+Payout reversals, payins and payout metadata have their own class. Any other
+type, such as account statements, is a `Notification` with all the received
+fields in `content`.
+
 # Development
 
 With poetry:
