@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 import os
 import requests
-from typing import Tuple
+from typing import Tuple, Union
 from .common import *
 from .jws import sign, rsa, x509
 from . import responses
@@ -39,6 +39,37 @@ class PayoutDebtor:
         self.email = email
 
 
+class Address:
+    """A physical address with the following fields, all of them optional:
+
+    - street_name: The name of the street
+    - town_name: The name of the town or city
+    - country_code: The ISO 3166-1 alpha-2 code of the country
+    - building_number: The number of the building or house
+    - country_subdivision: The state, province or region
+    - postal_code: The postal or ZIP code
+    - address_line: Additional information
+    """
+
+    def __init__(
+        self,
+        street_name: str = None,
+        town_name: str = None,
+        country_code: str = None,
+        building_number: str = None,
+        country_subdivision: str = None,
+        postal_code: str = None,
+        address_line: str = None,
+    ) -> None:
+        self.street_name = street_name
+        self.town_name = town_name
+        self.country_code = country_code
+        self.building_number = building_number
+        self.country_subdivision = country_subdivision
+        self.postal_code = postal_code
+        self.address_line = address_line
+
+
 class PayoutCreditor:
     """The creditor (destination) of a payout with:
 
@@ -48,6 +79,7 @@ class PayoutCreditor:
     - account: The account of the creditor
     - account_type: The type of account of the creditor
     - email: The email of the creditor
+    - address: The address of the creditor (only required by some payment rails)
     """
 
     def __init__(
@@ -58,12 +90,28 @@ class PayoutCreditor:
         account: str,
         account_type: str,
         email: str,
+        address: Address = None,
     ) -> None:
         self.name = name
         self.identification = identification
         self.financial_institution = financial_institution
         self.account = account
         self.account_type = account_type
+        self.email = email
+        self.address = address
+
+
+class PayoutUltimateCreditor:
+    """The party a payout is meant for, when it doesn't own the creditor account:
+
+    - name: The name of the ultimate creditor
+    - identification: The ID of the ultimate creditor
+    - email: The email of the ultimate creditor
+    """
+
+    def __init__(self, name: str, identification: PersonId, email: str) -> None:
+        self.name = name
+        self.identification = identification
         self.email = email
 
 
@@ -77,16 +125,22 @@ class PayoutTransaction:
     - execution_date: The date the transaction should preferably be executed
     - debtor: The debtor of the transaction
     - creditor: The creditor of the transaction
+    - ttl: The date after which an undelivered transaction is rejected (optional)
+    - ultimate_creditor: The party the payout is meant for, when it doesn't own
+      the creditor account (optional)
+
+    Amounts can be strings or decimals. Dates can be ISO8601 strings or datetimes
+    with a timezone.
     """
 
     def __init__(
         self,
         currency: str,
-        amount: str,
+        amount: Union[str, Decimal],
         description: str,
         debtor: PayoutDebtor,
         creditor: PayoutCreditor,
-        execution_date: str = None,
+        execution_date: Union[str, datetime] = None,
         transaction_id: str = None,
         reference_number: str = None,
         tracking_key: str = None,
@@ -94,6 +148,8 @@ class PayoutTransaction:
         payment_rail: str = "default",
         execution_mode: str = "default",
         po_connection: str = "default",
+        ttl: Union[str, datetime] = None,
+        ultimate_creditor: PayoutUltimateCreditor = None,
     ) -> None:
         self.transaction_type = "payout"
         self.transaction_id = transaction_id or random_uuid()
@@ -109,6 +165,8 @@ class PayoutTransaction:
         self.payment_rail = payment_rail
         self.execution_mode = execution_mode
         self.po_connection = po_connection
+        self.ttl = ttl
+        self.ultimate_creditor = ultimate_creditor
 
 
 class PayoutHttpResponseError:
@@ -199,7 +257,7 @@ class PayoutMessage:
         """Returns the message as a JSON object"""
         return json.dumps(
             {"document": self},
-            default=lambda o: {k: v for (k, v) in o.__dict__.items() if v is not None},
+            default=to_json_value,
         )
 
     @classmethod
@@ -209,58 +267,60 @@ class PayoutMessage:
         return cls(
             header=PayoutMessageHeader.from_json_dict(json_dict["document"]["header"]),
             transactions=[
-                PayoutTransaction(
-                    currency=t["currency"],
-                    amount=t["amount"],
-                    description=t["description"],
-                    reference_number=t.get("reference_number"),
-                    tracking_key=t.get("tracking_key"),
-                    payment_purpose_category=t.get("payment_purpose_category"),
-                    payment_rail=t.get("payment_rail"),
-                    execution_mode=t.get("execution_mode"),
-                    po_connection=t.get("po_connection"),
-                    debtor=PayoutDebtor(
-                        name=t["debtor"]["name"],
-                        identification=PersonId(
-                            id_schema=t["debtor"]["identification"]["id_schema"],
-                            id=t["debtor"]["identification"]["id"],
-                        ),
-                        financial_institution=FinancialInstitution(
-                            fin_id_schema=t["debtor"]["financial_institution"][
-                                "fin_id_schema"
-                            ],
-                            fin_id=t["debtor"]["financial_institution"]["fin_id"],
-                        ),
-                        account=t["debtor"]["account"],
-                        account_type=t["debtor"]["account_type"],
-                        email=t["debtor"]["email"],
-                    ),
-                    creditor=PayoutCreditor(
-                        name=t["creditor"]["name"],
-                        identification=PersonId(
-                            id_schema=t["creditor"]["identification"]["id_schema"],
-                            id=t["creditor"]["identification"]["id"],
-                        ),
-                        financial_institution=cls._optional_fi(
-                            t["creditor"].get("financial_institution")
-                        ),
-                        account=t["creditor"]["account"],
-                        account_type=t["creditor"]["account_type"],
-                        email=t["creditor"]["email"],
-                    ),
-                    execution_date=t["execution_date"],
-                    transaction_id=t["transaction_id"],
-                )
+                cls._transaction_from_json_dict(t)
                 for t in json_dict["document"]["transactions"]
             ],
         )
 
     @classmethod
-    def _optional_fi(self, d: dict):
-        if d is None:
+    def _transaction_from_json_dict(cls, json_dict: dict) -> PayoutTransaction:
+        creditor = json_dict["creditor"]
+        return PayoutTransaction(
+            currency=json_dict["currency"],
+            amount=json_dict["amount"],
+            description=json_dict.get("description"),
+            reference_number=json_dict.get("reference_number"),
+            tracking_key=json_dict.get("tracking_key"),
+            payment_purpose_category=json_dict.get("payment_purpose_category"),
+            payment_rail=json_dict.get("payment_rail"),
+            execution_mode=json_dict.get("execution_mode"),
+            po_connection=json_dict.get("po_connection"),
+            debtor=PayoutDebtor(**cls._party_fields(json_dict["debtor"])),
+            creditor=PayoutCreditor(
+                **cls._party_fields(creditor),
+                address=creditor.get("address") and Address(**creditor["address"]),
+            ),
+            execution_date=json_dict.get("execution_date"),
+            transaction_id=json_dict["transaction_id"],
+            ttl=json_dict.get("ttl"),
+            ultimate_creditor=cls._optional_ultimate_creditor(
+                json_dict.get("ultimate_creditor")
+            ),
+        )
+
+    @classmethod
+    def _party_fields(cls, json_dict: dict) -> dict:
+        identification = json_dict.get("identification")
+        financial_institution = json_dict.get("financial_institution")
+        return {
+            "name": json_dict["name"],
+            "identification": identification
+            and PersonId.from_json_dict(identification),
+            "financial_institution": financial_institution
+            and FinancialInstitution.from_json_dict(financial_institution),
+            "account": json_dict.get("account"),
+            "account_type": json_dict.get("account_type"),
+            "email": json_dict["email"],
+        }
+
+    @classmethod
+    def _optional_ultimate_creditor(cls, json_dict: dict):
+        if json_dict is None:
             return None
-        return FinancialInstitution(
-            fin_id_schema=d.get("fin_id_schema"), fin_id=d.get("fin_id")
+        return PayoutUltimateCreditor(
+            name=json_dict["name"],
+            identification=PersonId.from_json_dict(json_dict["identification"]),
+            email=json_dict["email"],
         )
 
     @property

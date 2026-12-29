@@ -1,5 +1,8 @@
 import uuid
 import json
+import pytest
+from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import Mock
 from shinkansen import payouts
 
@@ -82,6 +85,78 @@ def sample_error_response():
             {"error_code": "invalid_account", "error_message": "test 2"},
         ]
     }
+
+
+def sample_document_transaction(message):
+    document = json.loads(message.as_json())
+    return document, document["document"]["transactions"][0]
+
+
+def test_payout_with_optional_fields_survives_json_round_trip():
+    message = sample_message()
+    transaction = message.transactions[0]
+    transaction.ttl = "2026-12-29T12:00:00Z"
+    transaction.creditor.address = payouts.Address(
+        street_name="Main Street", town_name="Santiago", country_code="CL"
+    )
+    transaction.ultimate_creditor = payouts.PayoutUltimateCreditor(
+        name="Test Client",
+        identification=payouts.PersonId("CLID", "11111111-1"),
+        email="client@example.org",
+    )
+    document, parsed = sample_document_transaction(message)
+    assert parsed["ttl"] == "2026-12-29T12:00:00Z"
+    assert parsed["creditor"]["address"] == {
+        "street_name": "Main Street",
+        "town_name": "Santiago",
+        "country_code": "CL",
+    }
+    assert parsed["ultimate_creditor"]["identification"]["id"] == "11111111-1"
+    loaded = payouts.PayoutMessage.from_json(message.as_json())
+    assert json.loads(loaded.as_json()) == document
+
+
+@pytest.mark.parametrize(
+    "party, field",
+    [
+        ("debtor", "identification"),
+        ("debtor", "financial_institution"),
+        ("creditor", "identification"),
+        ("creditor", "financial_institution"),
+        ("creditor", "account"),
+        ("creditor", "account_type"),
+    ],
+)
+def test_load_payout_without_conditional_party_field(party, field):
+    document, transaction = sample_document_transaction(sample_message())
+    del transaction[party][field]
+    loaded = payouts.PayoutMessage.from_json(json.dumps(document))
+    assert json.loads(loaded.as_json()) == document
+
+
+@pytest.mark.parametrize("field", ["description", "execution_date"])
+def test_load_payout_without_optional_field(field):
+    document, transaction = sample_document_transaction(sample_message())
+    del transaction[field]
+    loaded = payouts.PayoutMessage.from_json(json.dumps(document))
+    assert loaded.transactions[0].transaction_id == transaction["transaction_id"]
+
+
+def test_payout_as_json_with_decimal_amount_and_datetimes():
+    message = sample_message()
+    transaction = message.transactions[0]
+    transaction.amount = Decimal("1E+3")
+    transaction.execution_date = datetime(2026, 12, 29, 10, 30, tzinfo=timezone.utc)
+    _, parsed = sample_document_transaction(message)
+    assert parsed["amount"] == "1000"
+    assert parsed["execution_date"] == "2026-12-29T10:30:00+00:00"
+
+
+def test_payout_as_json_rejects_datetime_without_timezone():
+    message = sample_message()
+    message.transactions[0].execution_date = datetime(2026, 12, 29, 10, 30)
+    with pytest.raises(ValueError):
+        message.as_json()
 
 
 def test_send_success(requests_mock):
