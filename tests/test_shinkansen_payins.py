@@ -1,5 +1,6 @@
 import uuid
 import json
+import pytest
 from unittest.mock import Mock
 from shinkansen import payins
 
@@ -418,3 +419,12 @@ def test_send_error_identifies_the_transaction(requests_mock):
     )
     result = message.send("sig456", "apikey123")
     assert result.errors[0].transaction_id == transaction_id
+
+
+def test_send_warns_that_payins_are_deprecated(requests_mock):
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payins", status_code=404
+    )
+    with pytest.warns(DeprecationWarning, match="no longer accepts payin messages"):
+        result = sample_message().send("sig456", "apikey123")
+    assert result.http_status_code == 404

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import requests
+import warnings
 from typing import Tuple
 from .common import *
 from .jws import sign, rsa, x509
@@ -297,6 +298,11 @@ class PayinMessage:
         Raises requests.exceptions.RequestException if there is no response. It
         is safe to send the same message again, since it keeps its message_id.
         """
+        warnings.warn(
+            "Shinkansen no longer accepts payin messages",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         response = post_message(
             "/messages/payins",
             self.as_json(),
