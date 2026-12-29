@@ -212,7 +212,9 @@ def test_response_verify():
 
 def test_response_verify_altered_signature():
     msg, sig, certs, receiver = sample_response_signature_certs_and_receiver()
-    altered_sig = sig + "a"
+    header, signature = sig.split("..")
+    first_character = "B" if signature[0] == "A" else "A"
+    altered_sig = f"{header}..{first_character}{signature[1:]}"
     response_message = responses.ResponseMessage.from_json(msg)
     with pytest.raises(jws.InvalidSignature):
         response_message.verify(altered_sig, certs, SHINKANSEN, receiver)

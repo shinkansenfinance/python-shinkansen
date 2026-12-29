@@ -1,3 +1,4 @@
+from jwcrypto.common import JWException
 from jwcrypto.jwk import JWK
 from jwcrypto.jws import JWS, InvalidJWSSignature as _InvalidJWSSignature
 
@@ -6,6 +7,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography import x509
 from .common import ShinkansenException
+from typing import Union
 import json
 
 
@@ -45,7 +47,16 @@ def _x5c_first(jws: JWS):
     x5c_header_cert = jws.jose_header["x5c"]
     if not x5c_header_cert:
         raise InvalidJWS("Empty x5c in JWS header")
+    if not isinstance(x5c_header_cert, list):
+        raise InvalidJWS("x5c in JWS header is not a list")
     return x5c_header_cert[0]
+
+
+def _signing_certificate(jws: JWS) -> x509.Certificate:
+    try:
+        return x509.load_der_x509_certificate(b64decode(_x5c_first(jws)))
+    except (TypeError, ValueError) as e:
+        raise InvalidJWS("Malformed x5c certificate in JWS header") from e
 
 
 def _cert_and_key_match(certificate: x509.Certificate, key: rsa.RSAPrivateKey):
@@ -91,26 +102,32 @@ def verify_detached(
     The whitelist should be limited to the certificates for the sender of the
     message being verified.
 
-    Raises an exception if the JWS is invalid or the certificate is not
+    Raises InvalidJWS if the JWS is malformed, InvalidSignature if it doesn't
+    match the payload and CertificateNotWhitelisted if the certificate is not
     whitelisted.
     """
+    if payload is None:
+        raise InvalidSignature("There is no payload to verify")
     jws = JWS()
-    jws.deserialize(detached_jws)
-    x5c_first_der = b64decode(_x5c_first(jws))
-    certificate = x509.load_der_x509_certificate(x5c_first_der)
-    jwk = JWK()
-    jwk.import_from_pyca(certificate.public_key())
     try:
+        jws.deserialize(detached_jws)
+        certificate = _signing_certificate(jws)
+        jwk = JWK()
+        jwk.import_from_pyca(certificate.public_key())
         jws.verify(jwk, alg="PS256", detached_payload=payload)
     except _InvalidJWSSignature as e:
         raise InvalidSignature("Invalid JWS signature") from e
-    if all(_der(c) != x5c_first_der for c in certificate_whitelist):
+    except JWException as e:
+        raise InvalidJWS("Malformed JWS") from e
+    if all(_der(c) != _der(certificate) for c in certificate_whitelist):
         raise CertificateNotWhitelisted(
             "Signature valid, but certificate not in whitelist"
         )
 
 
-def private_key_from_pem_file(path: str, password: str = None) -> rsa.RSAPrivateKey:
+def private_key_from_pem_file(
+    path: str, password: Union[str, bytes, None] = None
+) -> rsa.RSAPrivateKey:
     """Loads a private key from a file.
 
     The file must be in PEM format.
@@ -120,9 +137,11 @@ def private_key_from_pem_file(path: str, password: str = None) -> rsa.RSAPrivate
 
 
 def private_key_from_pem_bytes(
-    pem_bytes: bytes, password: str = None
+    pem_bytes: bytes, password: Union[str, bytes, None] = None
 ) -> rsa.RSAPrivateKey:
     """Loads a private key from a PEM string."""
+    if isinstance(password, str):
+        password = password.encode("utf-8")
     return serialization.load_pem_private_key(pem_bytes, password=password)
 
 
@@ -179,8 +198,7 @@ def main():
         if not args.key:
             print("A key must be specified for signing", file=sys.stderr)
             sys.exit(1)
-        password = args.password.encode("utf-8") if args.password else None
-        key = private_key_from_pem_file(args.key, password)
+        key = private_key_from_pem_file(args.key, args.password or None)
         output = sign(payload, key, certificate)
         if args.output:
             with open(args.output, "w") as f:
@@ -191,7 +209,7 @@ def main():
         if not args.jws:
             print("A compact detached JWS is needed for verification", file=sys.stderr)
             sys.exit(1)
-        jws = file_content(args.jws).decode("utf-8")
+        jws = file_content(args.jws).decode("utf-8").strip()
         verify_detached(payload, jws, [certificate])
     else:
         print(f"Unknown action: {args.action}", file=sys.stderr)
