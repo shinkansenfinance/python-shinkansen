@@ -143,115 +143,11 @@ payout_http_response = message.send(signature, api_key, session=session)
   `sign_and_send()`. After a timeout, send the same message object again: it
   keeps its `message_id`, so payouts are not duplicated.
 
-## Sending Payins
+## Sending Payins (deprecated)
 
-### Building a payin message
-
-```python
-from shinkansen import payins, common
-
-message = payins.PayinMessage(
-  header=common.MessageHeader(
-    sender=common.FinancialInstitution("YOUR-ID-IN-SHINKANSEN"),
-    receiver=common.SHINKANSEN,
-  ),
-  transactions=[
-    payins.PayinTransaction(
-      payin_type=payins.INTERACTIVE_PAYMENT,
-      currency=common.CLP,
-      amount="1000",
-      description="Test transaction",
-      creditor=payins.PayinCreditor(
-        name="Test Creditor",
-        identification=common.PersonId("CLID", "111111111-1"),
-        financial_institution=common.FinancialInstitution("ID_OF_DESTINATION_BANK"),
-        account="123456",
-        account_type=common.CURRENT_ACCOUNT,
-        email="destination@example.org"
-      )
-    )
-  ]
-)
-```
-
-### Converting to JSON
-
-```python
-message_as_json = message.as_json()
-```
-
-### Creating from JSON
-
-```python
-same_message = payins.PayinMessage.from_json(message_as_json)
-```
-
-### Signing a message
-
-```python
-import os
-from shinkansen import jws
-# Load RSA key and certificate from file system, password from env var.
-private_key = jws.private_key_from_pem_file("/path/to/privatekey.pem",
-  password=os.getenv('PRIVATE_KEY_PASSWORD'))
-public_cert = jws.certificate_from_pem_file("/path/to/certificate.pem")
-# You can also use jws.private_key_from_pem_bytes() and
-# jws.certificate_from_pem_bytes() if you prefer to load everything from env
-# vars or somewhere else.
-
-signature = message.signature(private_key, public_cert)
-```
-
-Note that the RSA-PSS signature is non-deterministic, so you might not get the
-same signature for the same message on every invocation. As long as you
-don't modify the message, any of those signatures will be valid.
-
-### Send a message and get the http response
-
-```python
-api_key = os.getenv("SHINKANSEN_API_KEY")
-payin_http_response = message.send(
-    signature, api_key
-    #, base_url=https://dev.shinkansen.finance/v1 if you don't want to hit production
-)
-
-print(f"HTTP Response Status: {payin_http_response.http_status_code}")
-for error in payin_http_response.errors:
-    print(f"Error code {error.error_code}: {error.error_message}")
-for transaction in message.transaction:
-    original_tx_id = transaction.transaction_id
-    shinkansen_tx_id = payin_http_response.transaction_ids[original_tx_id]
-    print(f"Our id: {original_tx_id} - Shinkansen id: {shinkansen_tx_id}")
-```
-
-You can also sign and send on one call:
-
-```python
-signature, payin_http_response = message.sign_and_send(
-    signature, private_key, public_cert, api_key
-)
-print(f"HTTP Response Status: {payin_http_response.http_status_code}")
-for error in payin_http_response.errors:
-    print(f"Error code {error.error_code}: {error.error_message}")
-for transaction in message.transaction:
-    original_tx_id = transaction.transaction_id
-    shinkansen_tx_id = payin_http_response.transaction_ids[original_tx_id]
-    print(f"Our id: {original_tx_id} - Shinkansen id: {shinkansen_tx_id}")
-```
-
-### Send through a proxy
-
-Pass a `requests.Session` to `send()` or `sign_and_send()` to route only the
-Shinkansen API requests through a proxy, without changing the rest of your
-process traffic:
-
-```python
-import requests
-
-session = requests.Session()
-session.proxies = {"https": "http://user:password@proxy.example.com:8080"}
-payin_http_response = message.send(signature, api_key, session=session)
-```
+Shinkansen no longer accepts payin messages, so `PayinMessage.send()` and
+`PayinMessage.sign_and_send()` always fail and will be removed in the next major
+version. The rest of `shinkansen.payins` is only kept so existing imports work.
 
 ## Validate Shinkansen Responses
 
