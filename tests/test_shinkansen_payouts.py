@@ -143,6 +143,8 @@ def test_send_with_session(requests_mock):
             "Shinkansen-Api-Key": "apikey123",
             "Shinkansen-JWS-Signature": "sig456",
         },
+        timeout=60,
+        allow_redirects=False,
     )
 
 
@@ -527,3 +529,102 @@ def test_load_payout_response_from_json():
     assert response.is_ok()
     assert response.transaction_id == "1545e0f0-b13c-436a-a67f-0077f0700b8d"
     assert response.transaction_type == "payout"
+
+
+def test_send_with_timeout(requests_mock):
+    message = sample_message()
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        json=sample_success_response(message),
+    )
+    message.send("sig456", "apikey123", timeout=5)
+    assert requests_mock.last_request.timeout == 5
+
+
+def test_send_does_not_follow_redirects(requests_mock):
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        status_code=307,
+        headers={"Location": "https://other.example.org/"},
+    )
+    other_host = requests_mock.post("https://other.example.org/")
+    result = sample_message().send("sig456", "apikey123")
+    assert result.http_status_code == 307
+    assert not other_host.called
+
+
+def test_send_error_keeps_plain_text_reason(requests_mock):
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        status_code=403,
+        text="Access denied",
+    )
+    result = sample_message().send("sig456", "apikey123")
+    assert result.errors == []
+    assert result.raw_body == "Access denied"
+
+
+def test_send_error_identifies_the_transaction(requests_mock):
+    message = sample_message()
+    transaction_id = message.transactions[0].transaction_id
+    error = {
+        "error_code": "invalid_rut",
+        "error_message": "Invalid RUT",
+        "transaction_id": transaction_id,
+    }
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        status_code=400,
+        json={"errors": [error]},
+    )
+    result = message.send("sig456", "apikey123")
+    assert result.errors[0].transaction_id == transaction_id
+
+
+def test_send_same_message_twice(requests_mock):
+    message = sample_message()
+    response = sample_success_response(message)
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        status_code=409,
+        json=response,
+    )
+    result = message.send("sig456", "apikey123")
+    assert len(result.transaction_ids) == len(message.transactions)
+    assert result.rejected_transaction_ids == []
+
+
+def test_send_same_message_twice_with_uppercase_ids(requests_mock):
+    message = sample_message()
+    response = sample_success_response(message)
+    for transaction in message.transactions:
+        transaction.transaction_id = transaction.transaction_id.upper()
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        status_code=409,
+        json=response,
+    )
+    result = message.send("sig456", "apikey123")
+    assert result.rejected_transaction_ids == []
+
+
+def test_send_message_repeating_a_transaction_from_another_message(requests_mock):
+    message = sample_message()
+    repeated, *new_transactions = message.transactions
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payouts",
+        status_code=409,
+        json={
+            "transactions": [
+                {
+                    "transaction_id": repeated.transaction_id,
+                    "shinkansen_transaction_id": str(uuid.uuid4()),
+                }
+            ]
+        },
+    )
+    result = message.send("sig456", "apikey123")
+    assert list(result.transaction_ids) == [repeated.transaction_id]
+    assert result.rejected_transaction_ids == [
+        t.transaction_id for t in new_transactions
+    ]
