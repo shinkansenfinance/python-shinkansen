@@ -55,6 +55,7 @@ class MessageHeader:
     - receiver: The financial institution receiving the message
     - message_id: The ID of the message (UUID string)
     - creation_date: The date the message was created (ISO8601)
+    - shinkansen_message_id: The ID set by Shinkansen on the messages it sends
     """
 
     def __init__(
@@ -63,11 +64,13 @@ class MessageHeader:
         receiver: FinancialInstitution,
         message_id: str = None,
         creation_date: str = None,
+        shinkansen_message_id: str = None,
     ) -> None:
         self.sender = sender
         self.receiver = receiver
         self.message_id = message_id or random_uuid()
         self.creation_date = creation_date or now_as_isoformat()
+        self.shinkansen_message_id = shinkansen_message_id
 
     @classmethod
     def from_json_dict(cls, json_dict: dict):
@@ -82,6 +85,7 @@ class MessageHeader:
             ),
             message_id=json_dict["message_id"],
             creation_date=json_dict["creation_date"],
+            shinkansen_message_id=json_dict.get("shinkansen_message_id"),
         )
 
 
