@@ -129,6 +129,25 @@ session.proxies = {"https": "http://user:password@proxy.example.com:8080"}
 payout_http_response = message.send(signature, api_key, session=session)
 ```
 
+### Query sent transactions
+
+If you miss a webhook, ask for the status or the response of a transaction:
+
+```python
+from shinkansen.transactions import ApiError, TransactionQueries
+
+queries = TransactionQueries(api_key)
+try:
+    print(queries.status(shinkansen_tx_id)) # "ok", "error" or "pending"
+    # Or using your own id: queries.status_by_transaction_id(original_tx_id)
+    print(queries.response(shinkansen_tx_id).response_status)
+    for item in queries.list(shinkansen_transaction_status="pending", limit=100):
+        print(item["transaction"]["transaction_id"])
+except ApiError as error:
+    # e.g: 404 if the transaction doesn't exist or has no response yet
+    print(error.http_status_code, error.raw_body)
+```
+
 ### Handle errors, duplicates and timeouts
 
 - `errors` lists the validation errors, with the `transaction_id` of each one.
