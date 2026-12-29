@@ -1,4 +1,4 @@
-"""HTTP delivery shared by all the messages sent to the Shinkansen API"""
+"""HTTP requests shared by all the modules that call the Shinkansen API"""
 
 from __future__ import annotations
 import os
@@ -44,6 +44,50 @@ class MessageHttpResponseError:
         ]
 
 
+class ApiError(ShinkansenException):
+    """The Shinkansen API answered a query with an error:
+
+    - http_status_code: The HTTP code of the response
+    - raw_body: The body of the response, which explains the error
+    """
+
+    def __init__(self, http_status_code: int, raw_body: str) -> None:
+        super().__init__(f"{http_status_code} ({raw_body})")
+        self.http_status_code = http_status_code
+        self.raw_body = raw_body
+
+
+def _api_key_or_default(api_key: str = None) -> str:
+    api_key = api_key or os.environ.get("SHINKANSEN_API_KEY")
+    if not api_key:
+        raise ShinkansenException(
+            "No api_key argument and SHINKANSEN_API_KEY not found in env"
+        )
+    return api_key
+
+
+def get_json(
+    path: str,
+    params: dict = None,
+    api_key: str = None,
+    base_url: str = None,
+    session: requests.Session = None,
+    timeout: float = None,
+):
+    """Queries the Shinkansen API. Raises ApiError unless it answers with a 200"""
+    http = session if session is not None else requests
+    response = http.get(
+        url=f"{base_url or SHINKANSEN_API_V1_BASE_URL}{path}",
+        params=params,
+        headers={"Shinkansen-Api-Key": _api_key_or_default(api_key)},
+        timeout=timeout or DEFAULT_TIMEOUT_SECONDS,
+        allow_redirects=False,
+    )
+    if response.status_code != 200:
+        raise ApiError(response.status_code, response.text)
+    return response.json()
+
+
 def post_message(
     path: str,
     body: str,
@@ -58,18 +102,13 @@ def post_message(
     Redirects are not followed, since they would forward the API key and the
     message to another URL.
     """
-    api_key = api_key or os.environ.get("SHINKANSEN_API_KEY")
-    if not api_key:
-        raise ShinkansenException(
-            "No api_key argument and SHINKANSEN_API_KEY not found in env"
-        )
     http = session if session is not None else requests
     return http.post(
         url=f"{base_url or SHINKANSEN_API_V1_BASE_URL}{path}",
         data=body,
         headers={
             "Content-Type": "application/json",
-            "Shinkansen-Api-Key": api_key,
+            "Shinkansen-Api-Key": _api_key_or_default(api_key),
             "Shinkansen-JWS-Signature": signature,
         },
         timeout=timeout or DEFAULT_TIMEOUT_SECONDS,
