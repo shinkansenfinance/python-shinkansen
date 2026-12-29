@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 import uuid
 
 
@@ -19,6 +20,12 @@ class FinancialInstitution:
         self.fin_id = fin_id
         self.fin_id_schema = fin_id_schema or "SHINKANSEN"
 
+    @classmethod
+    def from_json_dict(cls, json_dict: dict):
+        return cls(
+            fin_id=json_dict["fin_id"], fin_id_schema=json_dict.get("fin_id_schema")
+        )
+
     def __eq__(self, __o: object) -> bool:
         if isinstance(__o, FinancialInstitution):
             return self.fin_id == __o.fin_id and self.fin_id_schema == __o.fin_id_schema
@@ -38,6 +45,10 @@ class PersonId:
     def __init__(self, id_schema: str, id: str) -> None:
         self.id_schema = id_schema
         self.id = id
+
+    @classmethod
+    def from_json_dict(cls, json_dict: dict):
+        return cls(id_schema=json_dict["id_schema"], id=json_dict["id"])
 
     def __eq__(self, __o: object) -> bool:
         if isinstance(__o, PersonId):
@@ -83,6 +94,17 @@ class MessageHeader:
             message_id=json_dict["message_id"],
             creation_date=json_dict["creation_date"],
         )
+
+
+def to_json_value(value):
+    """Converts a value that json.dumps() doesn't know how to serialize"""
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise ValueError(f"The datetime {value} must have a timezone")
+        return value.isoformat()
+    return {k: v for (k, v) in value.__dict__.items() if v is not None}
 
 
 def random_uuid():

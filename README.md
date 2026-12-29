@@ -50,6 +50,29 @@ message = payouts.PayoutMessage(
 )
 ```
 
+### Optional fields
+
+Some payouts need more data. For example, a Chilean "vale vista" has no
+destination account, but needs the address of the creditor:
+
+```python
+transaction = message.transactions[0]
+transaction.payment_rail = "cashier_back"
+transaction.creditor.account = None
+transaction.creditor.account_type = None
+transaction.creditor.address = payouts.Address(
+  street_name="Main Street", town_name="Santiago", country_code="CL"
+)
+# Reject the payout if it isn't delivered to the bank before this date:
+transaction.ttl = "2030-01-01T12:00:00Z"
+# The party being paid, when the account belongs to someone else:
+transaction.ultimate_creditor = payouts.PayoutUltimateCreditor(
+  name="Test Client",
+  identification=common.PersonId("CLID", "11111111-1"),
+  email="client@example.org"
+)
+```
+
 ### Converting to JSON
 
 ```python
