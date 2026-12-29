@@ -289,7 +289,7 @@ except (responses.UnexpectedSender, responses.UnexpectedReceiver):
 ### Reading the response
 
 ```python
-print(response_message.header.message_id) # Use for idempotency handling
+print(response_message.header.shinkansen_message_id) # Use for idempotency handling
 print(response_message.header.creation_date)
 for transaction_response in response_message.responses:
     print(transaction_response.transaction_type)

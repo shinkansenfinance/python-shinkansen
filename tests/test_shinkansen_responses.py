@@ -244,3 +244,59 @@ def test_response_verify_unexpected_receiver():
         response_message.verify(
             sig, certs, SHINKANSEN, FinancialInstitution("SOMEONE_ELSE")
         )
+
+
+def sample_response_document(**response_fields):
+    institution = {"fin_id": "SHINKANSEN", "fin_id_schema": "SHINKANSEN"}
+    return {
+        "document": {
+            "header": {
+                "message_id": "ff9ba434-367c-4e37-b66c-049c7cc0c605",
+                "shinkansen_message_id": "0421c147-1d4a-484c-b855-9dcd8b9b67d9",
+                "creation_date": "2026-10-07T14:43:55Z",
+                "sender": institution,
+                "receiver": {**institution, "fin_id": "TAMAGOTCHI"},
+            },
+            "responses": [
+                {
+                    "transaction_id": "1545e0f0-b13c-436a-a67f-0077f0700b8d",
+                    "shinkansen_transaction_id": "5e5a7344-9d46-4e4f-a05e-3dbd71e373ea",
+                    "shinkansen_transaction_status": "ok",
+                    "shinkansen_transaction_message": "ok",
+                    "response_id": "aa9ba434-367c-4e37-b66c-049c7cc0c605",
+                    "response_status": "ok",
+                    "response_message": "ok",
+                    **response_fields,
+                }
+            ],
+        }
+    }
+
+
+def test_load_response_with_unknown_transaction_type():
+    document = sample_response_document(transaction_type="refund")
+    message = responses.ResponseMessage.from_json(json.dumps(document))
+    assert type(message.responses[0]) is responses.Response
+    assert message.responses[0].transaction_type == "refund"
+
+
+def test_load_response_without_transaction_type():
+    message = responses.ResponseMessage.from_json(
+        json.dumps(sample_response_document())
+    )
+    assert type(message.responses[0]) is responses.Response
+    assert message.responses[0].transaction_type is None
+
+
+def test_load_response_keeps_shinkansen_message_id():
+    document = sample_response_document(transaction_type="payout")
+    message = responses.ResponseMessage.from_json(json.dumps(document))
+    assert (
+        message.header.shinkansen_message_id == "0421c147-1d4a-484c-b855-9dcd8b9b67d9"
+    )
+
+
+def test_response_as_json_returns_the_loaded_document():
+    document = sample_response_document(transaction_type="payout")
+    message = responses.ResponseMessage.from_json(json.dumps(document))
+    assert json.loads(message.as_json()) == document
