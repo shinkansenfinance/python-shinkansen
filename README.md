@@ -129,6 +129,20 @@ session.proxies = {"https": "http://user:password@proxy.example.com:8080"}
 payout_http_response = message.send(signature, api_key, session=session)
 ```
 
+### Handle errors, duplicates and timeouts
+
+- `errors` lists the validation errors, with the `transaction_id` of each one.
+  Other failures (e.g: a wrong API key) have no list: read `raw_body` instead.
+- A `409` status means Shinkansen already knows the message. If you were sending
+  the same message again, treat it as a success. If `rejected_transaction_ids`
+  is not empty, the message repeats transactions from another message and the
+  listed ones were **not** created: send them in a new message, keeping the same
+  `transaction_id`. If a payout already exists, Shinkansen rejects it instead of
+  paying it twice.
+- Requests time out after 60 seconds, or the `timeout` you pass to `send()` or
+  `sign_and_send()`. After a timeout, send the same message object again: it
+  keeps its `message_id`, so payouts are not duplicated.
+
 ## Sending Payins
 
 ### Building a payin message

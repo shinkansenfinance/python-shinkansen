@@ -129,6 +129,8 @@ def test_send_with_session(requests_mock):
             "Shinkansen-Api-Key": "apikey123",
             "Shinkansen-JWS-Signature": "sig456",
         },
+        timeout=60,
+        allow_redirects=False,
     )
 
 
@@ -366,3 +368,53 @@ def test_load_payin_from_json():
     assert tx.debtor.account_type == "current_account"
     assert tx.debtor.email == "juan@perez.cl"
     assert message.id == "aa05b434-0e5a-46f9-8282-6940c9731e6f"
+
+
+def test_send_with_timeout(requests_mock):
+    message = sample_message()
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payins",
+        json=sample_success_response(message),
+    )
+    message.send("sig456", "apikey123", timeout=5)
+    assert requests_mock.last_request.timeout == 5
+
+
+def test_send_does_not_follow_redirects(requests_mock):
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payins",
+        status_code=307,
+        headers={"Location": "https://other.example.org/"},
+    )
+    other_host = requests_mock.post("https://other.example.org/")
+    result = sample_message().send("sig456", "apikey123")
+    assert result.http_status_code == 307
+    assert not other_host.called
+
+
+def test_send_error_keeps_plain_text_reason(requests_mock):
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payins",
+        status_code=403,
+        text="Access denied",
+    )
+    result = sample_message().send("sig456", "apikey123")
+    assert result.errors == []
+    assert result.raw_body == "Access denied"
+
+
+def test_send_error_identifies_the_transaction(requests_mock):
+    message = sample_message()
+    transaction_id = message.transactions[0].transaction_id
+    error = {
+        "error_code": "invalid_rut",
+        "error_message": "Invalid RUT",
+        "transaction_id": transaction_id,
+    }
+    requests_mock.post(
+        "https://api.shinkansen.finance/v1/messages/payins",
+        status_code=400,
+        json={"errors": [error]},
+    )
+    result = message.send("sig456", "apikey123")
+    assert result.errors[0].transaction_id == transaction_id

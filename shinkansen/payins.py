@@ -1,10 +1,10 @@
 from __future__ import annotations
 import json
-import os
 import requests
 from typing import Tuple
 from .common import *
 from .jws import sign, rsa, x509
+from .transport import MessageHttpResponseError, post_message
 
 INTERACTIVE_PAYMENT = "interactive_payment"
 AUTOMATED_PAYMENT = "automated_payment"
@@ -115,22 +115,8 @@ class PayinTransaction:
         self.creditor = creditor
 
 
-class PayinHttpResponseError:
-    """An error in the payin sync response with:
-
-    - error_code: The error code
-    - error_message: Human-readable error message
-    """
-
-    def __init__(self, error_code: str, error_message: str) -> None:
-        self.error_code = error_code
-        self.error_message = error_message
-
-    def __str__(self) -> str:
-        return f"{self.error_code} ({self.error_message})"
-
-    def __repr__(self) -> str:
-        return f"PayinHttpResponseError({self.error_code}, {self.error_message})"
+class PayinHttpResponseError(MessageHttpResponseError):
+    """An error in the payin sync response"""
 
 
 class PayinHttpResponse:
@@ -139,6 +125,7 @@ class PayinHttpResponse:
     - transaction ids: A dict mapping transaction ids to Shinkansen's transaction id
     - interactive_payment_urls: A dict mapping transaction ids to interactive payment URLs
     - errors: A list of `PayinHttpResponseError`s
+    - raw_body: The body of the response, which explains errors not listed in `errors`
     """
 
     def __init__(
@@ -147,11 +134,13 @@ class PayinHttpResponse:
         transaction_ids: dict[str, str],
         interactive_payment_urls: dict[str, str],
         errors: list[PayinHttpResponseError],
+        raw_body: str = None,
     ) -> None:
         self.http_status_code = http_status_code
         self.transaction_ids = transaction_ids
         self.interactive_payment_urls = interactive_payment_urls
         self.errors = errors
+        self.raw_body = raw_body
 
     def __str__(self) -> str:
         return f"{self.http_status_code} transaction_ids={self.transaction_ids} interactive_payment_urls={self.interactive_payment_urls} errors={self.errors}"
@@ -166,6 +155,7 @@ class PayinHttpResponse:
             return PayinHttpResponse(
                 http_status_code=response.status_code,
                 errors=[],
+                raw_body=response.text,
                 transaction_ids={
                     t["transaction_id"]: t["shinkansen_transaction_id"]
                     for t in response.json()["transactions"]
@@ -176,25 +166,15 @@ class PayinHttpResponse:
                     if "interactive_payment_url" in t
                 },
             )
-        elif response.status_code == 400:
-            try:
-                return PayinHttpResponse(
-                    http_status_code=response.status_code,
-                    transaction_ids={},
-                    interactive_payment_urls={},
-                    errors=[
-                        PayinHttpResponseError(e["error_code"], e["error_message"])
-                        for e in response.json()["errors"]
-                    ],
-                )
-            except requests.exceptions.JSONDecodeError:
-                pass  # go to the catch-all at the end
-        # Catch all:
+        errors = []
+        if response.status_code == 400:
+            errors = PayinHttpResponseError.list_from_http_response(response)
         return PayinHttpResponse(
             http_status_code=response.status_code,
             transaction_ids={},
             interactive_payment_urls={},
-            errors=[],
+            errors=errors,
+            raw_body=response.text,
         )
 
 
@@ -298,10 +278,11 @@ class PayinMessage:
         api_key: str = None,
         base_url: str = None,
         session: requests.Session = None,
+        timeout: float = None,
     ) -> Tuple[str, PayinHttpResponse]:
         """Signs the message and sends it to the Shinkansen API"""
         signature = self.signature(certificate_private_key, certificate)
-        return (signature, self.send(signature, api_key, base_url, session))
+        return (signature, self.send(signature, api_key, base_url, session, timeout))
 
     def send(
         self,
@@ -309,22 +290,20 @@ class PayinMessage:
         api_key: str = None,
         base_url: str = None,
         session: requests.Session = None,
+        timeout: float = None,
     ) -> PayinHttpResponse:
-        """Sends the message to the Shinkansen API"""
-        base_url = base_url or SHINKANSEN_API_V1_BASE_URL
-        api_key = api_key or os.environ.get("SHINKANSEN_API_KEY")
-        if not api_key:
-            raise ShinkansenException(
-                "No api_key argument and SHINKANSEN_API_KEY not found in env"
-            )
-        http = session if session is not None else requests
-        response = http.post(
-            url=f"{base_url}/messages/payins",
-            data=self.as_json(),
-            headers={
-                "Content-Type": "application/json",
-                "Shinkansen-Api-Key": api_key,
-                "Shinkansen-JWS-Signature": signature,
-            },
+        """Sends the message to the Shinkansen API
+
+        Raises requests.exceptions.RequestException if there is no response. It
+        is safe to send the same message again, since it keeps its message_id.
+        """
+        response = post_message(
+            "/messages/payins",
+            self.as_json(),
+            signature,
+            api_key,
+            base_url,
+            session,
+            timeout,
         )
         return PayinHttpResponse.from_http_response(response)
