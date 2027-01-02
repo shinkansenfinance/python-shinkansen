@@ -31,7 +31,7 @@ message = payouts.PayoutMessage(
       po_connection = "default", #Optional
       debtor=payouts.PayoutDebtor(
         name="Test Debtor",
-        identification=common.PersonId("CLID", "111111111-1"),
+        identification=common.PersonId("CLID", "11111111-1"),
         financial_institution=common.FinancialInstitution("ID_OF_ORIGIN_BANK"),
         account="123456",
         account_type=common.CURRENT_ACCOUNT,
@@ -69,7 +69,7 @@ import os
 from shinkansen import jws
 # Load RSA key and certificate from file system, password from env var.
 private_key = jws.private_key_from_pem_file("/path/to/privatekey.pem",
-  password=os.getenv('PRIVATE_KEY_PASSWORD'))
+  password=os.environ["PRIVATE_KEY_PASSWORD"].encode())
 public_cert = jws.certificate_from_pem_file("/path/to/certificate.pem")
 # You can also use jws.private_key_from_pem_bytes() and
 # jws.certificate_from_pem_bytes() if you prefer to load everything from env
@@ -88,7 +88,7 @@ don't modify the message, any of those signatures will be valid.
 api_key = os.getenv("SHINKANSEN_API_KEY")
 payout_http_response = message.send(
     signature, api_key
-    #, base_url=https://dev.shinkansen.finance/v1 if you don't want to hit production
+    #, base_url="https://dev.shinkansen.finance/v1" if you don't want to hit production
 )
 
 print(f"HTTP Response Status: {payout_http_response.http_status_code}")
@@ -96,7 +96,7 @@ for error in payout_http_response.errors:
     print(f"Error code {error.error_code}: {error.error_message}")
 for transaction in message.transactions:
     original_tx_id = transaction.transaction_id
-    shinkansen_tx_id = payout_http_response.transaction_ids[original_tx_id]
+    shinkansen_tx_id = payout_http_response.transaction_ids.get(original_tx_id)
     print(f"Our id: {original_tx_id} - Shinkansen id: {shinkansen_tx_id}")
 ```
 
@@ -104,14 +104,14 @@ You can also sign and send on one call:
 
 ```python
 signature, payout_http_response = message.sign_and_send(
-    signature, private_key, public_cert, api_key
+    private_key, public_cert, api_key
 )
 print(f"HTTP Response Status: {payout_http_response.http_status_code}")
 for error in payout_http_response.errors:
     print(f"Error code {error.error_code}: {error.error_message}")
-for transaction in message.transaction:
+for transaction in message.transactions:
     original_tx_id = transaction.transaction_id
-    shinkansen_tx_id = payout_http_response.transaction_ids[original_tx_id]
+    shinkansen_tx_id = payout_http_response.transaction_ids.get(original_tx_id)
     print(f"Our id: {original_tx_id} - Shinkansen id: {shinkansen_tx_id}")
 ```
 
@@ -351,13 +351,8 @@ PyPI publishing:
 
       $ git push origin main vX.Y.Z
 
-- Then run:
-
-      $ poetry build
-      $ poetry publish
-
-(You need to run `poetry config http-basic.pypi __token__ $PYPI_TOKEN` first for
-`poetry publish` to work.)
+The `Release` workflow publishes the tag to PyPI, as long as it matches both
+versions.
 
 ## Troubleshooting
 
